@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Beam Solver — reactions, diagrams, deflection</title>
+<style>
+  :root{
+    --bg:#0f1216; --panel:#171c22; --panel2:#1e242c; --line:#2a323c;
+    --ink:#e8edf3; --dim:#93a1b1; --accent:#5ec8ff; --good:#3ddc97; --bad:#ff6b6b;
+    --sag:#5ec8ff; --hog:#ff9f5e;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%}
+  body{
+    background:var(--bg); color:var(--ink);
+    font:15px/1.5 ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1180px;margin:0 auto;padding:20px 20px 60px}
+  header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+  h1{font-size:20px;margin:0;letter-spacing:-.01em}
+  .sub{color:var(--dim);font-size:13px}
+  .grid{display:grid;grid-template-columns:320px 1fr;gap:18px;align-items:start}
+  @media (max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .card h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--dim);margin:0 0 12px;font-weight:600}
+  label.row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0;font-size:14px}
+  label.row span{color:var(--dim)}
+  input[type=number],select{
+    background:var(--panel2);border:1px solid var(--line);color:var(--ink);
+    border-radius:8px;padding:7px 9px;font:inherit;font-size:14px;width:104px;
+  }
+  select{width:150px}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  .presets{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:4px}
+  button{
+    background:var(--panel2);border:1px solid var(--line);color:var(--ink);
+    border-radius:9px;padding:9px 10px;font:inherit;font-size:13px;cursor:pointer;
+    transition:background .12s,border-color .12s;
+  }
+  button:hover{background:#242c36;border-color:#3a4552}
+  button.on{background:#1d3a4d;border-color:var(--accent);color:#dff2ff}
+  .stat{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px dashed var(--line);font-size:14px}
+  .stat:last-child{border:0}
+  .stat b{font-variant-numeric:tabular-nums}
+  .ok{color:var(--good)} .no{color:var(--bad)}
+  .canvasWrap{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px 4px;margin-bottom:16px}
+  .canvasWrap .t{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--dim);padding:6px 4px 0}
+  canvas{display:block;width:100%;height:auto}
+  .note{color:var(--dim);font-size:12.5px;line-height:1.55;margin-top:14px}
+  .warn{background:#2a1f16;border:1px solid #6b4a2a;color:#ffcf9f;border-radius:10px;padding:11px 13px;font-size:13px;margin-bottom:16px}
+  .legend{display:flex;gap:16px;font-size:12px;color:var(--dim);padding:2px 4px 8px}
+  .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:middle}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Beam Solver</h1>
+    <div class="sub">Euler–Bernoulli beam · stiffness method · kN, m, EI in kN·m²</div>
+  </header>
+
+  <div class="warn">
+    <b>Work in progress.</b> Reactions, deflections and rotations are verified against textbook
+    results. The moment and shear diagrams are still being corrected — treat them as provisional.
+  </div>
+
+  <div class="grid">
+    <div>
+      <div class="card" style="margin-bottom:16px">
+        <h2>Preset examples</h2>
+        <div class="presets" id="presets"></div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        <h2>Beam</h2>
+        <label class="row"><span>Length L</span><input type="number" id="L" value="6" min="1" max="30" step="0.5"></label>
+        <label class="row"><span>EI</span><input type="number" id="EI" value="10000" min="100" step="500"></label>
+        <label class="row"><span>Load P</span><input type="number" id="P" value="10" min="0" step="1"></label>
+        <label class="row"><span>Position a</span><input type="number" id="a" value="3" min="0" step="0.25"></label>
+        <label class="row"><span>UDL w</span><input type="number" id="w" value="5" min="0" step="0.5"></label>
+        <label class="row"><span>UDL from</span><input type="number" id="w1" value="0" min="0" step="0.25"></label>
+        <label class="row"><span>UDL to</span><input type="number" id="w2" value="6" min="0" step="0.25"></label>
+      </div>
+
+      <div class="card">
+        <h2>Checks</h2>
+        <div id="checks"></div>
+        <div class="note">
+          Sign convention: w up, M sagging positive, V up on the left face of a cut.
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="canvasWrap">
+        <div class="t">Beam, supports and loads</div>
+        <canvas id="cBeam" width="1000" height="150"></canvas>
+      </div>
+      <div class="canvasWrap">
+        <div class="t">Shear V(x) — kN</div>
+        <canvas id="cV" width="1000" height="150"></canvas>
+      </div>
+      <div class="canvasWrap">
+        <div class="t">Bending moment M(x) — kN·m</div>
+        <canvas id="cM" width="1000" height="170"></canvas>
+        <div class="legend">
+          <span><i class="sw" style="background:var(--sag)"></i>sagging</span>
+          <span><i class="sw" style="background:var(--hog)"></i>hogging</span>
+        </div>
+      </div>
+      <div class="canvasWrap">
+        <div class="t">Deflected shape (exaggerated)</div>
+        <canvas id="cW" width="1000" height="150"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="engine.js"></script>
+<script>
+(function(){
+  'use strict';
+
+  // ---- preset library -----------------------------------------------------
+  var PRESETS = [
+    { id:'ss-point', name:'Simply supported · point load', blurb:'Pin and roller, a load in the span.',
+      L:6, EI:10000, P:10, a:3, w:0, w1:0, w2:6, supports:[{x:0,type:'pin'},{x:6,type:'roller'}] },
+    { id:'ss-udl', name:'Simply supported · UDL', blurb:'The whole span carries a uniform load.',
+      L:6, EI:10000, P:0, a:3, w:5, w1:0, w2:6, supports:[{x:0,type:'pin'},{x:6,type:'roller'}] },
+    { id:'cantilever', name:'Cantilever · tip load', blurb:'Fixed at the left end, free at the right.',
+      L:4, EI:10000, P:10, a:4, w:0, w1:0, w2:4, supports:[{x:0,type:'fixed'}] },
+    { id:'propped', name:'Propped cantilever · UDL', blurb:'Fixed at one end, a roller at the other.',
+      L:6, EI:10000, P:0, a:3, w:5, w1:0, w2:6, supports:[{x:0,type:'fixed'},{x:6,type:'roller'}] },
+    { id:'overhang', name:'Overhang · load beyond the support', blurb:'The right end sticks out past the roller.',
+      L:8, EI:10000, P:10, a:6, w:0, w1:0, w2:8, supports:[{x:0,type:'pin'},{x:5,type:'roller'}] },
+    { id:'fixed-fixed', name:'Fixed–fixed · UDL', blurb:'Both ends restrained against rotation.',
+      L:6, EI:10000, P:0, a:3, w:5, w1:0, w2:6, supports:[{x:0,type:'fixed'},{x:6,type:'fixed'}] }
+  ];
+
+  var state = { preset:'ss-point' };
+  var $ = function(id){ return document.getElementById(id); };
+
+  function load(p){
+    state.preset = p.id;
+    $('L').value = p.L; $('EI').value = p.EI;
+    $('P').value = p.P; $('a').value = p.a;
+    $('w').value = p.w; $('w1').value = p.w1; $('w2').value = p.w2;
+    state.supports = p.supports.map(function(s){ return {x:s.x, type:s.type}; });
+    state.baseSupports = p.supports.map(function(s){ return {x:s.x, type:s.type}; });
+    state.blurb = p.blurb;
+    render();
+  }
+
+  // presets buttons
+  PRESETS.forEach(function(p){
+    var b = document.createElement('button');
+    b.textContent = p.name;
+    b.title = p.blurb;
+    b.dataset.id = p.id;
+    b.onclick = function(){ load(p); };
+    $('presets').appendChild(b);
+  });
+
+  // ---- model --------------------------------------------------------------
+  function buildModel(){
+    var L = +$('L').value || 6;
+    var EI = +$('EI').value || 10000;
+    var P = +$('P').value || 0;
+    var a = Math.min(Math.max(+$('a').value || 0, 0), L);
+    var w = +$('w').value || 0;
+    var w1 = Math.min(Math.max(+$('w1').value || 0, 0), L);
+    var w2 = Math.min(Math.max(+$('w2').value || 0, 0), L);
+    if (w2 < w1) { var t = w1; w1 = w2; w2 = t; }
+
+    // supports scale with L when the preset length is changed
+    var sup = (state.supports || []).map(function(s){
+      return { x: Math.min(Math.max(s.x, 0), L), type: s.type };
+    });
+    if (!sup.length) sup = [{x:0,type:'pin'},{x:L,type:'roller'}];
+
+    var nodes = {};
+    function add(x){ if (x >= -1e-9 && x <= L + 1e-9) nodes[(+x).toFixed(6)] = {x:+x}; }
+    add(0); add(L);
+    sup.forEach(function(s){ add(s.x); });
+    if (P) add(a);
+    if (w) { add(w1); add(w2); }
+    var nodeList = Object.keys(nodes).map(function(k){ return nodes[k]; })
+      .sort(function(p,q){ return p.x - q.x; });
+
+    return {
+      L: L, EI: EI, nodes: nodeList, supports: sup,
+      pointLoads: P ? [{x:a, P:-P}] : [],
+      moments: [],
+      udls: w ? [{x1:w1, x2:w2, w:-w}] : []
+    };
+  }
+
+  // ---- drawing helpers ----------------------------------------------------
+  function fit(canvas){
+    var dpr = window.devicePixelRatio || 1;
+    var cssW = canvas.clientWidth || 1000;
+    var cssH = canvas.getAttribute('height') / (canvas.getAttribute('width') / cssW);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.height = cssH + 'px';
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    return { ctx: ctx, w: cssW, h: cssH };
+  }
+  var PADX = 46;
+
+  function scaleX(L, w){
+    return function(x){ return PADX + (x / L) * (w - 2 * PADX); };
+  }
+
+  // ---- beam sketch --------------------------------------------------------
+  function drawBeam(res, model){
+    var f = fit($('cBeam'));
+    var ctx = f.ctx, w = f.w, h = f.h;
+    var L = model.L, X = scaleX(L, w), y0 = h * 0.62;
+
+    ctx.strokeStyle = '#3a4552'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X(0), y0); ctx.lineTo(X(L), y0); ctx.stroke();
+
+    // supports
+    model.supports.forEach(function(s){
+      var x = X(s.x);
+      ctx.strokeStyle = '#7f8fa3'; ctx.fillStyle = '#7f8fa3'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, y0); ctx.lineTo(x, y0 + 16); ctx.stroke();
+      if (s.type === 'fixed'){
+        ctx.beginPath(); ctx.moveTo(x, y0 - 22); ctx.lineTo(x, y0 + 22); ctx.stroke();
+        for (var k = -20; k <= 20; k += 8){
+          ctx.beginPath(); ctx.moveTo(x, y0 + k); ctx.lineTo(x - 9, y0 + k + 7); ctx.stroke();
+        }
+      } else {
+        var tri = s.type === 'pin';
+        ctx.beginPath();
+        ctx.moveTo(x, y0 + 16); ctx.lineTo(x - 11, y0 + 34); ctx.lineTo(x + 11, y0 + 34);
+        ctx.closePath(); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(x - 16, y0 + 36); ctx.lineTo(x + 16, y0 + 36); ctx.stroke();
+        if (!tri){
+          ctx.beginPath(); ctx.arc(x - 7, y0 + 40, 3, 0, 7); ctx.stroke();
+          ctx.beginPath(); ctx.arc(x + 7, y0 + 40, 3, 0, 7); ctx.stroke();
+        }
+      }
+    });
+
+    // point load arrow
+    model.pointLoads.forEach(function(p){
+      var x = X(p.x);
+      ctx.strokeStyle = '#ff6b6b'; ctx.fillStyle = '#ff6b6b'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(x, y0 - 62); ctx.lineTo(x, y0 - 6); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(x, y0 - 2); ctx.lineTo(x - 5, y0 - 13); ctx.lineTo(x + 5, y0 - 13);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffb3b3'; ctx.font = '12px ui-sans-serif,sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('P = ' + Math.abs(p.P) + ' kN', x, y0 - 70);
+    });
+
+    // UDL arrows
+    model.udls.forEach(function(u){
+      var x1 = X(u.x1), x2 = X(u.x2), n = Math.max(3, Math.round((x2 - x1) / 34));
+      ctx.strokeStyle = '#ff9f5e'; ctx.fillStyle = '#ff9f5e'; ctx.lineWidth = 1.6;
+      for (var i = 0; i <= n; i++){
+        var x = x1 + (x2 - x1) * i / n;
+        ctx.beginPath(); ctx.moveTo(x, y0 - 46); ctx.lineTo(x, y0 - 6); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(x, y0 - 2); ctx.lineTo(x - 3.5, y0 - 10); ctx.lineTo(x + 3.5, y0 - 10);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.beginPath(); ctx.moveTo(x1, y0 - 46); ctx.lineTo(x2, y0 - 46); ctx.stroke();
+      ctx.font = '12px ui-sans-serif,sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('w = ' + Math.abs(u.w) + ' kN/m', (x1 + x2) / 2, y0 - 54);
+    });
+
+    // reactions
+    ctx.font = '12px ui-sans-serif,sans-serif'; ctx.textAlign = 'center';
+    (res.reactions || []).forEach(function(r){
+      var x = X(r.x);
+      ctx.fillStyle = '#3ddc97';
+      ctx.fillText('R = ' + r.R.toFixed(1), x, y0 + 62);
+      if (r.type === 'fixed') ctx.fillText('M = ' + r.Rm.toFixed(1), x, y0 + 78);
+    });
+
+    // length axis
+    ctx.strokeStyle = '#2a323c'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(X(0), h - 8); ctx.lineTo(X(L), h - 8); ctx.stroke();
+    ctx.fillStyle = '#93a1b1'; ctx.textAlign = 'left';
+    ctx.fillText('0', X(0) - 3, h - 12);
+    ctx.textAlign = 'right';
+    ctx.fillText(L + ' m', X(L) + 3, h - 12);
+  }
+
+  // ---- diagram ------------------------------------------------------------
+  function drawDiagram(canvasId, key, unit, fill, opts){
+    opts = opts || {};
+    var f = fit($(canvasId));
+    var ctx = f.ctx, w = f.w, h = f.h;
+    var res = opts.res, model = opts.model;
+    var L = model.L, X = scaleX(L, w);
+    var yMid = h / 2;
+
+    var vals = res.field.map(function(p){ return p[key]; });
+    var mx = Math.max.apply(null, vals.concat([0]));
+    var mn = Math.min.apply(null, vals.concat([0]));
+    var span = Math.max(Math.abs(mx), Math.abs(mn), 1e-9);
+    var amp = (h / 2) - 22;
+    var Y = function(v){ return yMid - (v / span) * amp; };
+
+    // axis
+    ctx.strokeStyle = '#2a323c'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(X(0), yMid); ctx.lineTo(X(L), yMid); ctx.stroke();
+
+    // filled curve, segment by segment so jumps show as vertical steps
+    var segs = {};
+    res.field.forEach(function(p){ (segs[p.seg] = segs[p.seg] || []).push(p); });
+    Object.keys(segs).forEach(function(k){
+      var pts = segs[k];
+      ctx.beginPath();
+      ctx.moveTo(X(pts[0].x), yMid);
+      pts.forEach(function(p){ ctx.lineTo(X(p.x), Y(p[key])); });
+      ctx.lineTo(X(pts[pts.length - 1].x), yMid);
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.globalAlpha = 0.22; ctx.fill(); ctx.globalAlpha = 1;
+      ctx.beginPath();
+      pts.forEach(function(p, i){ i ? ctx.lineTo(X(p.x), Y(p[key])) : ctx.moveTo(X(p.x), Y(p[key])); });
+      ctx.strokeStyle = fill; ctx.lineWidth = 2; ctx.stroke();
+    });
+
+    // peak labels
+    ctx.font = '12px ui-sans-serif,sans-serif';
+    ctx.fillStyle = '#93a1b1'; ctx.textAlign = 'left';
+    ctx.fillText('max ' + mx.toFixed(1) + ' ' + unit, X(0) + 4, 16);
+    ctx.textAlign = 'right';
+    ctx.fillText('min ' + mn.toFixed(1) + ' ' + unit, X(L) - 4, h - 8);
+    return { mx: mx, mn: mn };
+  }
+
+  // ---- deflection ---------------------------------------------------------
+  function drawDeflection(res, model){
+    var f = fit($('cW'));
+    var ctx = f.ctx, w = f.w, h = f.h;
+    var L = model.L, X = scaleX(L, w), y0 = h * 0.45;
+    var ws = res.field.map(function(p){ return p.w; });
+    var amp = Math.max.apply(null, ws.map(Math.abs)) || 1;
+    var sc = (h * 0.34) / amp;
+
+    ctx.strokeStyle = '#2a323c'; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(X(0), y0); ctx.lineTo(X(L), y0); ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    res.field.forEach(function(p, i){
+      var px = X(p.x), py = y0 - p.w * sc;
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    });
+    ctx.strokeStyle = '#5ec8ff'; ctx.lineWidth = 2.4; ctx.stroke();
+
+    ctx.fillStyle = '#93a1b1'; ctx.font = '12px ui-sans-serif,sans-serif'; ctx.textAlign = 'left';
+    ctx.fillText('max |w| = ' + amp.toExponential(2) + ' m (scale ×' + (sc / 1).toFixed(0) + ')', X(0) + 4, 16);
+  }
+
+  // ---- checks -------------------------------------------------------------
+  function drawChecks(res){
+    var el = $('checks');
+    var rows = [
+      ['ΣR + Σload', (res.totalReaction + res.totalLoad), res.staticsOK],
+      ['ΣM about x = 0', (res.momentReaction + res.momentLoad), res.momentOK],
+      ['Unknown DOF', res.nFree, true]
+    ];
+    el.innerHTML = rows.map(function(r){
+      var v = typeof r[1] === 'number' ? (Math.abs(r[1]) < 1e-6 ? '0.000' : r[1].toExponential(2)) : r[1];
+      return '<div class="stat"><span>' + r[0] + '</span><b class="' + (r[2] ? 'ok' : 'no') + '">' + v + '</b></div>';
+    }).join('') + (res.reactions || []).map(function(r){
+      return '<div class="stat"><span>R at x = ' + r.x + ' (' + r.type + ')</span><b>' +
+        r.R.toFixed(2) + (r.type === 'fixed' ? ' / ' + r.Rm.toFixed(2) : '') + '</b></div>';
+    }).join('');
+  }
+
+  // ---- render -------------------------------------------------------------
+  function render(){
+    var model = buildModel();
+    var res;
+    try { res = BeamEngine.solve(model); }
+    catch (e) { $('checks').innerHTML = '<div class="no">' + e.message + '</div>'; return; }
+
+    if (res.error){
+      $('checks').innerHTML = '<div class="no">' +
+        (res.error === 'unstable' ? 'This beam is unstable — add a support.' : res.error) + '</div>';
+      return;
+    }
+
+    drawBeam(res, model);
+    drawDiagram('cV', 'V', 'kN', '#3ddc97', {res:res, model:model});
+    drawDiagram('cM', 'M', 'kN·m', '#5ec8ff', {res:res, model:model});
+    drawDeflection(res, model);
+    drawChecks(res);
+
+    // highlight active preset
+    Array.prototype.forEach.call($('presets').children, function(b){
+      b.classList.toggle('on', b.dataset.id === state.preset);
+    });
+  }
+
+  ['L','EI','P','a','w','w1','w2'].forEach(function(id){
+    $(id).addEventListener('input', function(){ state.preset = null; render(); });
+  });
+  window.addEventListener('resize', render);
+
+  window.__beamReady = false;
+  load(PRESETS[0]);
+  window.__beamReady = true;
+})();
+</script>
+</body>
+</html>
